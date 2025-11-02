@@ -104,6 +104,7 @@ import static com.nageoffer.shortlink.project.common.constant.RedisKeyConstant.S
 public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLinkDO> implements ShortLinkService {
 
     private final RBloomFilter<String> shortUriCreateCachePenetrationBloomFilter;
+    private final RBloomFilter<String> shortLinkAccessIpBloomFilter;
     private final ShortLinkGotoMapper shortLinkGotoMapper;
     private final StringRedisTemplate stringRedisTemplate;
     private final RedissonClient redissonClient;
@@ -472,8 +473,18 @@ public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLink
         String browser = LinkUtil.getBrowser(((HttpServletRequest) request));
         String device = LinkUtil.getDevice(((HttpServletRequest) request));
         String network = LinkUtil.getNetwork(((HttpServletRequest) request));
-        Long uipAdded = stringRedisTemplate.opsForSet().add(SHORT_LINK_STATS_UIP_KEY + fullShortUrl, remoteAddr);
-        boolean uipFirstFlag = uipAdded != null && uipAdded > 0L;
+        
+        // 使用布隆过滤器减少Redis Set的访问次数
+        String ipKey = fullShortUrl + ":" + remoteAddr;
+        boolean uipFirstFlag = false;
+        if (!shortLinkAccessIpBloomFilter.contains(ipKey)) {
+            Long uipAdded = stringRedisTemplate.opsForSet().add(SHORT_LINK_STATS_UIP_KEY + fullShortUrl, remoteAddr);
+            uipFirstFlag = uipAdded != null && uipAdded > 0L;
+            if (uipFirstFlag) {
+                // 只有首次访问的IP才添加到布隆过滤器
+                shortLinkAccessIpBloomFilter.add(ipKey);
+            }
+        }
         return ShortLinkStatsRecordDTO.builder()
                 .fullShortUrl(fullShortUrl)
                 .uv(uv.get())

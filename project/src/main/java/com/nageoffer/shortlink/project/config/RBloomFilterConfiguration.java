@@ -38,4 +38,15 @@ public class RBloomFilterConfiguration {
         cachePenetrationBloomFilter.tryInit(100000000L, 0.001);
         return cachePenetrationBloomFilter;
     }
+
+    /**
+     * 短链接访问IP布隆过滤器，用于减少Redis Set的访问次数
+     */
+    @Bean
+    public RBloomFilter<String> shortLinkAccessIpBloomFilter(RedissonClient redissonClient) {
+        RBloomFilter<String> accessIpBloomFilter = redissonClient.getBloomFilter("shortLinkAccessIpBloomFilter");
+        // 预计存储1亿个IP，误判率0.001
+        accessIpBloomFilter.tryInit(100000000L, 0.001);
+        return accessIpBloomFilter;
+    }
 }
