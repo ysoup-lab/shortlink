@@ -32,6 +32,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.nageoffer.shortlink.project.common.convention.exception.ClientException;
 import com.nageoffer.shortlink.project.common.convention.exception.ServiceException;
@@ -137,6 +138,15 @@ public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLink
 
     @Override
     public ShortLinkCreateRespDTO createShortLink(ShortLinkCreateReqDTO requestParam) {
+        if (requestParam == null) {
+            throw new ClientException("创建短链接请求参数不能为空");
+        }
+        if (StrUtil.isBlank(requestParam.getOriginUrl())) {
+            throw new ClientException("原始链接不能为空");
+        }
+        if (StrUtil.isBlank(requestParam.getGid())) {
+            throw new ClientException("短链接分组不能为空");
+        }
         String shortLinkSuffix = generateSuffix(requestParam);
         String fullShortUrl = StrBuilder.create(createShortLinkDefaultDomain)
                 .append("/")
@@ -192,16 +202,23 @@ public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLink
         List<String> originUrls = requestParam.getOriginUrls();
         List<String> describes = requestParam.getDescribes();
         List<ShortLinkBaseInfoRespDTO> result = new ArrayList<>();
+        if (originUrls == null || originUrls.isEmpty()) {
+            return ShortLinkBatchCreateRespDTO.builder()
+                    .total(0)
+                    .baseLinkInfos(result)
+                    .build();
+        }
         for (int i = 0; i < originUrls.size(); i++) {
             ShortLinkCreateReqDTO shortLinkCreateReqDTO = BeanUtil.toBean(requestParam, ShortLinkCreateReqDTO.class);
             shortLinkCreateReqDTO.setOriginUrl(originUrls.get(i));
-            shortLinkCreateReqDTO.setDescribe(describes.get(i));
+            String describe = (describes != null && i < describes.size()) ? describes.get(i) : null;
+            shortLinkCreateReqDTO.setDescribe(describe);
             try {
                 ShortLinkCreateRespDTO shortLink = createShortLink(shortLinkCreateReqDTO);
                 ShortLinkBaseInfoRespDTO linkBaseInfoRespDTO = ShortLinkBaseInfoRespDTO.builder()
                         .fullShortUrl(shortLink.getFullShortUrl())
                         .originUrl(shortLink.getOriginUrl())
-                        .describe(describes.get(i))
+                        .describe(describe)
                         .build();
                 result.add(linkBaseInfoRespDTO);
             } catch (Throwable ex) {
@@ -259,16 +276,27 @@ public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLink
 
     @Override
     public IPage<ShortLinkPageRespDTO> pageShortLink(ShortLinkPageReqDTO requestParam) {
+        if (requestParam == null) {
+            throw new ClientException("分页查询短链接请求参数不能为空");
+        }
         IPage<ShortLinkDO> resultPage = baseMapper.pageLink(requestParam);
+        if (resultPage == null) {
+            return new Page<>();
+        }
         return resultPage.convert(each -> {
             ShortLinkPageRespDTO result = BeanUtil.toBean(each, ShortLinkPageRespDTO.class);
-            result.setDomain("http://" + result.getDomain());
+            if (result != null && result.getDomain() != null) {
+                result.setDomain("http://" + result.getDomain());
+            }
             return result;
         });
     }
 
     @Override
     public List<ShortLinkGroupCountQueryRespDTO> listGroupShortLinkCount(List<String> requestParam) {
+        if (requestParam == null || requestParam.isEmpty()) {
+            return new ArrayList<>();
+        }
         QueryWrapper<ShortLinkDO> queryWrapper = Wrappers.query(new ShortLinkDO())
                 .select("gid as gid, count(*) as shortLinkCount")
                 .in("gid", requestParam)
@@ -378,6 +406,10 @@ public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLink
                 LambdaQueryWrapper<ShortLinkGotoDO> queryWrapper = Wrappers.lambdaQuery(ShortLinkGotoDO.class)
                         .eq(ShortLinkGotoDO::getFullShortUrl, fullShortUrl);
                 ShortLinkGotoDO shortLinkGotoDO = shortLinkGotoMapper.selectOne(queryWrapper);
+                if (shortLinkGotoDO == null) {
+                    log.error("统计短链接访问量失败，找不到短链接跳转信息，fullShortUrl: {}", fullShortUrl);
+                    return;
+                }
                 gid = shortLinkGotoDO.getGid();
             }
             int hour = DateUtil.hour(new Date(), true);
@@ -500,17 +532,26 @@ public class ShortLinkServiceImpl extends ServiceImpl<ShortLinkMapper, ShortLink
 
     @SneakyThrows
     private String getFavicon(String url) {
-        URL targetUrl = new URL(url);
-        HttpURLConnection connection = (HttpURLConnection) targetUrl.openConnection();
-        connection.setRequestMethod("GET");
-        connection.connect();
-        int responseCode = connection.getResponseCode();
-        if (HttpURLConnection.HTTP_OK == responseCode) {
-            Document document = Jsoup.connect(url).get();
-            Element faviconLink = document.select("link[rel~=(?i)^(shortcut )?icon]").first();
-            if (faviconLink != null) {
-                return faviconLink.attr("abs:href");
+        if (StrUtil.isBlank(url)) {
+            return null;
+        }
+        try {
+            URL targetUrl = new URL(url);
+            HttpURLConnection connection = (HttpURLConnection) targetUrl.openConnection();
+            connection.setRequestMethod("GET");
+            connection.connect();
+            int responseCode = connection.getResponseCode();
+            if (HttpURLConnection.HTTP_OK == responseCode) {
+                Document document = Jsoup.connect(url).get();
+                if (document != null) {
+                    Element faviconLink = document.select("link[rel~=(?i)^(shortcut )?icon]").first();
+                    if (faviconLink != null) {
+                        return faviconLink.attr("abs:href");
+                    }
+                }
             }
+        } catch (Exception e) {
+            log.error("获取网站图标失败，url: {}", url, e);
         }
         return null;
     }
